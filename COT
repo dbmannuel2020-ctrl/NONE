@@ -1,0 +1,309 @@
+//@version=5
+indicator("COT USD/Currency Signals (Universal)", overlay=true, max_labels_count=500)
+
+// ============================================
+// CURRENCY SELECTION
+// ============================================
+
+currency_pair = input.string("USDJPY", "Select Currency Pair", options=["USDJPY", "EURUSD", "GBPUSD", "USDCHF", "USDCAD", "AUDUSD", "NZDUSD"], group="Currency Selection")
+
+// Determine which currency futures to use based on selection
+currency_name = currency_pair == "USDJPY" ? "JPY" : currency_pair == "EURUSD" ? "EUR" : currency_pair == "GBPUSD" ? "GBP" : currency_pair == "USDCHF" ? "CHF" : currency_pair == "USDCAD" ? "CAD" : currency_pair == "AUDUSD" ? "AUD" : "NZD"
+
+is_usd_base = currency_pair == "USDJPY" or currency_pair == "USDCHF" or currency_pair == "USDCAD"
+
+// ============================================
+// COT DATA INPUTS (Update Weekly from CFTC Reports)
+// ============================================
+
+// Currency Futures Commercial Positions
+curr_comm_long = input.int(92252, "Currency Commercial Long", group="Currency Futures", tooltip="Commercial long positions for selected currency")
+curr_comm_short = input.int(175491, "Currency Commercial Short", group="Currency Futures", tooltip="Commercial short positions for selected currency")
+curr_comm_long_prev = input.int(90247, "Currency Commercial Long (Previous Week)", group="Currency Futures")
+curr_comm_short_prev = input.int(173495, "Currency Commercial Short (Previous Week)", group="Currency Futures")
+curr_open_interest = input.int(309893, "Currency Open Interest", group="Currency Futures", tooltip="Total open interest for selected currency futures")
+curr_open_interest_prev = input.int(299620, "Currency Open Interest (Previous Week)", group="Currency Futures")
+
+// USD Index Futures Commercial Positions
+usd_comm_long = input.int(21419, "USD Index Commercial Long", group="USD Index Futures")
+usd_comm_short = input.int(10044, "USD Index Commercial Short", group="USD Index Futures")
+usd_comm_long_prev = input.int(20961, "USD Index Commercial Long (Previous Week)", group="USD Index Futures")
+usd_comm_short_prev = input.int(7427, "USD Index Commercial Short (Previous Week)", group="USD Index Futures")
+usd_open_interest = input.int(40441, "USD Index Open Interest", group="USD Index Futures")
+usd_open_interest_prev = input.int(38526, "USD Index Open Interest (Previous Week)", group="USD Index Futures")
+
+// ============================================
+// SIGNAL SETTINGS
+// ============================================
+
+show_labels = input.bool(true, "Show Buy/Sell Labels", group="Display")
+show_background = input.bool(true, "Show Background Color", group="Display")
+dashboard_position = input.string("Top Right", "Dashboard Position", options=["Top Left", "Top Right", "Bottom Left", "Bottom Right"], group="Display")
+
+// ============================================
+// CALCULATIONS
+// ============================================
+
+// Calculate Net Positions
+curr_net_current = curr_comm_long - curr_comm_short
+curr_net_prev = curr_comm_long_prev - curr_comm_short_prev
+curr_net_change = curr_net_current - curr_net_prev
+curr_oi_change = curr_open_interest - curr_open_interest_prev
+
+usd_net_current = usd_comm_long - usd_comm_short
+usd_net_prev = usd_comm_long_prev - usd_comm_short_prev
+usd_net_change = usd_net_current - usd_net_prev
+usd_oi_change = usd_open_interest - usd_open_interest_prev
+
+// Calculate percentage of open interest
+curr_comm_pct = (math.abs(curr_comm_long) + math.abs(curr_comm_short)) / (curr_open_interest * 2) * 100
+usd_comm_pct = (math.abs(usd_comm_long) + math.abs(usd_comm_short)) / (usd_open_interest * 2) * 100
+
+// ============================================
+// OPEN INTEREST MARKET DIRECTION FORECAST
+// ============================================
+
+// Analyze Open Interest trends for weekly forecast
+var string weekly_forecast = "NEUTRAL"
+var string oi_analysis = ""
+
+if barstate.isconfirmed
+    // Calculate OI percentage changes
+    curr_oi_pct_change = (curr_oi_change / curr_open_interest_prev) * 100
+    usd_oi_pct_change = (usd_oi_change / usd_open_interest_prev) * 100
+    
+    // Analyze Open Interest Philosophy:
+    // 1. Rising OI + Net Position Change = Strong Trend (New Money Entering)
+    // 2. Falling OI + Net Position Change = Weak Trend (Money Exiting)
+    // 3. Rising OI + Price Up = Bullish Confirmation
+    // 4. Rising OI + Price Down = Bearish Confirmation
+    
+    // Determine forecast based on OI and positioning
+    curr_oi_rising = curr_oi_change > 0
+    usd_oi_rising = usd_oi_change > 0
+    
+    // Check if commercials are adding to positions (conviction)
+    curr_conviction = math.abs(curr_net_change) > 5000
+    usd_conviction = math.abs(usd_net_change) > 1000
+    
+    // Bullish scenarios
+    bullish_oi = (curr_oi_rising and usd_oi_rising) or (curr_oi_pct_change > 2 or usd_oi_pct_change > 2)
+    bearish_oi = (not curr_oi_rising and not usd_oi_rising) or (curr_oi_pct_change < -2 or usd_oi_pct_change < -2)
+    
+    // Combine positioning with OI analysis
+    if is_usd_base
+        // For USD base pairs (USDJPY, USDCHF, USDCAD)
+        if curr_net_current < -30000 and usd_net_current > 5000
+            if bullish_oi and (curr_conviction or usd_conviction)
+                weekly_forecast := "STRONG BULLISH"
+                oi_analysis := "Rising OI + Commercial conviction = Strong uptrend likely"
+            else if bullish_oi
+                weekly_forecast := "BULLISH"
+                oi_analysis := "Rising OI supports upside bias"
+            else if bearish_oi
+                weekly_forecast := "NEUTRAL-BULLISH"
+                oi_analysis := "Positioning bullish but declining OI = weak conviction"
+            else
+                weekly_forecast := "BULLISH"
+                oi_analysis := "Commercial positioning favors upside"
+        else if curr_net_current > 30000 and usd_net_current < -5000
+            if bullish_oi and (curr_conviction or usd_conviction)
+                weekly_forecast := "STRONG BEARISH"
+                oi_analysis := "Rising OI + Commercial conviction = Strong downtrend likely"
+            else if bullish_oi
+                weekly_forecast := "BEARISH"
+                oi_analysis := "Rising OI supports downside bias"
+            else if bearish_oi
+                weekly_forecast := "NEUTRAL-BEARISH"
+                oi_analysis := "Positioning bearish but declining OI = weak conviction"
+            else
+                weekly_forecast := "BEARISH"
+                oi_analysis := "Commercial positioning favors downside"
+        else
+            if bullish_oi
+                weekly_forecast := "NEUTRAL (Watch for breakout)"
+                oi_analysis := "Rising OI but mixed positioning = volatility expected"
+            else
+                weekly_forecast := "NEUTRAL (Range-bound)"
+                oi_analysis := "Declining OI + mixed positioning = consolidation likely"
+    else
+        // For XXX/USD pairs (EURUSD, GBPUSD, AUDUSD, NZDUSD)
+        if curr_net_current > 30000 and usd_net_current < -5000
+            if bullish_oi and (curr_conviction or usd_conviction)
+                weekly_forecast := "STRONG BULLISH"
+                oi_analysis := "Rising OI + Commercial conviction = Strong uptrend likely"
+            else if bullish_oi
+                weekly_forecast := "BULLISH"
+                oi_analysis := "Rising OI supports upside bias"
+            else if bearish_oi
+                weekly_forecast := "NEUTRAL-BULLISH"
+                oi_analysis := "Positioning bullish but declining OI = weak conviction"
+            else
+                weekly_forecast := "BULLISH"
+                oi_analysis := "Commercial positioning favors upside"
+        else if curr_net_current < -30000 and usd_net_current > 5000
+            if bullish_oi and (curr_conviction or usd_conviction)
+                weekly_forecast := "STRONG BEARISH"
+                oi_analysis := "Rising OI + Commercial conviction = Strong downtrend likely"
+            else if bullish_oi
+                weekly_forecast := "BEARISH"
+                oi_analysis := "Rising OI supports downside bias"
+            else if bearish_oi
+                weekly_forecast := "NEUTRAL-BEARISH"
+                oi_analysis := "Positioning bearish but declining OI = weak conviction"
+            else
+                weekly_forecast := "BEARISH"
+                oi_analysis := "Commercial positioning favors downside"
+        else
+            if bullish_oi
+                weekly_forecast := "NEUTRAL (Watch for breakout)"
+                oi_analysis := "Rising OI but mixed positioning = volatility expected"
+            else
+                weekly_forecast := "NEUTRAL (Range-bound)"
+                oi_analysis := "Declining OI + mixed positioning = consolidation likely"
+
+// ============================================
+// SIGNAL LOGIC
+// ============================================
+
+// Signal Logic (Non-Repainting - only on bar close)
+// For USD base pairs (USDJPY, USDCHF, USDCAD): Short currency + Long USD = Bullish
+// For XXX/USD pairs (EURUSD, GBPUSD, AUDUSD, NZDUSD): Long currency + Short USD = Bullish
+
+var float signal_strength = 0.0
+var string signal_type = "NEUTRAL"
+
+// Calculate signal strength on confirmed bars only
+if barstate.isconfirmed
+    // Currency signal based on pair type
+    curr_signal = 0.0
+    if is_usd_base
+        // For USD base pairs: negative net (short currency) = bullish for pair
+        curr_signal := curr_net_current < -50000 ? 1.0 : curr_net_current < -30000 ? 0.5 : curr_net_current > 30000 ? -0.5 : curr_net_current > 50000 ? -1.0 : 0.0
+    else
+        // For XXX/USD pairs: positive net (long currency) = bullish for pair
+        curr_signal := curr_net_current > 50000 ? 1.0 : curr_net_current > 30000 ? 0.5 : curr_net_current < -30000 ? -0.5 : curr_net_current < -50000 ? -1.0 : 0.0
+    
+    // USD signal (same for all pairs)
+    usd_signal = 0.0
+    if is_usd_base
+        // For USD base pairs: long USD = bullish
+        usd_signal := usd_net_current > 8000 ? 1.0 : usd_net_current > 5000 ? 0.5 : usd_net_current < -5000 ? -0.5 : usd_net_current < -8000 ? -1.0 : 0.0
+    else
+        // For XXX/USD pairs: short USD = bullish
+        usd_signal := usd_net_current < -8000 ? 1.0 : usd_net_current < -5000 ? 0.5 : usd_net_current > 5000 ? -0.5 : usd_net_current > 8000 ? -1.0 : 0.0
+    
+    // Open Interest confirmation (increasing OI confirms trend)
+    oi_multiplier = (curr_oi_change > 5000 or usd_oi_change > 1000) ? 1.1 : (curr_oi_change < -5000 or usd_oi_change < -1000) ? 0.9 : 1.0
+    
+    // Combined signal with OI multiplier
+    signal_strength := ((curr_signal + usd_signal) / 2) * oi_multiplier
+    
+    // Cap signal strength at -1 to 1
+    signal_strength := signal_strength > 1 ? 1 : signal_strength < -1 ? -1 : signal_strength
+    
+    // Determine signal type
+    signal_type := signal_strength >= 0.5 ? "STRONG BUY" : 
+                   signal_strength > 0 ? "BUY" : 
+                   signal_strength <= -0.5 ? "STRONG SELL" : 
+                   signal_strength < 0 ? "SELL" : "NEUTRAL"
+
+// ============================================
+// BUY/SELL SIGNALS (Non-Repainting)
+// ============================================
+
+// Signal changes only on confirmed bars
+buy_signal = barstate.isconfirmed and signal_strength >= 0.5 and signal_strength[1] < 0.5
+sell_signal = barstate.isconfirmed and signal_strength <= -0.5 and signal_strength[1] > -0.5
+
+// ============================================
+// VISUAL DISPLAY
+// ============================================
+
+// Plot signals
+plotshape(buy_signal and show_labels, "Buy Signal", shape.labelup, location.belowbar, color.new(color.green, 0), text="BUY\nCOT", textcolor=color.white, size=size.normal)
+plotshape(sell_signal and show_labels, "Sell Signal", shape.labeldown, location.abovebar, color.new(color.red, 0), text="SELL\nCOT", textcolor=color.white, size=size.normal)
+
+// Background color based on signal strength
+bgColor = show_background ? (signal_strength >= 0.5 ? color.new(color.green, 90) : signal_strength > 0 ? color.new(color.green, 95) : signal_strength <= -0.5 ? color.new(color.red, 90) : signal_strength < 0 ? color.new(color.red, 95) : na) : na
+bgcolor(bgColor)
+
+// ============================================
+// DASHBOARD
+// ============================================
+
+// Determine dashboard position
+dash_pos = dashboard_position == "Top Left" ? position.top_left : dashboard_position == "Bottom Left" ? position.bottom_left : dashboard_position == "Bottom Right" ? position.bottom_right : position.top_right
+
+var table dashboard = table.new(dash_pos, 2, 15, bgcolor=color.new(color.black, 85), border_width=2, border_color=color.gray)
+
+if barstate.islast
+    // Header
+    table.cell(dashboard, 0, 0, "COT Analysis", text_color=color.white, bgcolor=color.new(color.blue, 70), text_size=size.normal)
+    table.cell(dashboard, 1, 0, currency_pair, text_color=color.white, bgcolor=color.new(color.blue, 70), text_size=size.normal)
+    
+    // Currency Data
+    table.cell(dashboard, 0, 1, currency_name + " Open Interest", text_color=color.white, text_size=size.small)
+    table.cell(dashboard, 1, 1, str.tostring(curr_open_interest, "#,###"), text_color=color.orange, text_size=size.small)
+    
+    table.cell(dashboard, 0, 2, currency_name + " OI Change", text_color=color.white, text_size=size.small)
+    curr_oi_pct = (curr_oi_change / curr_open_interest_prev) * 100
+    table.cell(dashboard, 1, 2, str.tostring(curr_oi_change, "+#,###;-#,###") + " (" + str.tostring(curr_oi_pct, "+0.0%;-0.0%") + ")", 
+               text_color=curr_oi_change > 0 ? color.lime : curr_oi_change < 0 ? color.red : color.gray, text_size=size.small)
+    
+    table.cell(dashboard, 0, 3, currency_name + " Net Position", text_color=color.white, text_size=size.small)
+    net_color = is_usd_base ? (curr_net_current < 0 ? color.lime : color.red) : (curr_net_current > 0 ? color.lime : color.red)
+    table.cell(dashboard, 1, 3, str.tostring(curr_net_current, "#,###"), text_color=net_color, text_size=size.small)
+    
+    table.cell(dashboard, 0, 4, currency_name + " Net Change", text_color=color.white, text_size=size.small)
+    net_chg_color = is_usd_base ? (curr_net_change < 0 ? color.lime : color.red) : (curr_net_change > 0 ? color.lime : color.red)
+    table.cell(dashboard, 1, 4, str.tostring(curr_net_change, "+#,###;-#,###"), text_color=net_chg_color, text_size=size.small)
+    
+    // USD Data
+    table.cell(dashboard, 0, 5, "USD Open Interest", text_color=color.white, text_size=size.small)
+    table.cell(dashboard, 1, 5, str.tostring(usd_open_interest, "#,###"), text_color=color.orange, text_size=size.small)
+    
+    table.cell(dashboard, 0, 6, "USD OI Change", text_color=color.white, text_size=size.small)
+    usd_oi_pct = (usd_oi_change / usd_open_interest_prev) * 100
+    table.cell(dashboard, 1, 6, str.tostring(usd_oi_change, "+#,###;-#,###") + " (" + str.tostring(usd_oi_pct, "+0.0%;-0.0%") + ")", 
+               text_color=usd_oi_change > 0 ? color.lime : usd_oi_change < 0 ? color.red : color.gray, text_size=size.small)
+    
+    table.cell(dashboard, 0, 7, "USD Net Position", text_color=color.white, text_size=size.small)
+    usd_net_color = is_usd_base ? (usd_net_current > 0 ? color.lime : color.red) : (usd_net_current < 0 ? color.lime : color.red)
+    table.cell(dashboard, 1, 7, str.tostring(usd_net_current, "#,###"), text_color=usd_net_color, text_size=size.small)
+    
+    table.cell(dashboard, 0, 8, "USD Net Change", text_color=color.white, text_size=size.small)
+    usd_net_chg_color = is_usd_base ? (usd_net_change > 0 ? color.lime : color.red) : (usd_net_change < 0 ? color.lime : color.red)
+    table.cell(dashboard, 1, 8, str.tostring(usd_net_change, "+#,###;-#,###"), text_color=usd_net_chg_color, text_size=size.small)
+    
+    // Divider
+    table.cell(dashboard, 0, 9, "━━━━━━━━━━━━━━━", text_color=color.gray, text_size=size.small)
+    table.cell(dashboard, 1, 9, "━━━━━━━━━━━━━━━", text_color=color.gray, text_size=size.small)
+    
+    // Weekly Forecast
+    table.cell(dashboard, 0, 10, "WEEKLY FORECAST", text_color=color.white, bgcolor=color.new(color.purple, 70), text_size=size.small)
+    forecast_color = str.contains(weekly_forecast, "BULLISH") ? color.lime : str.contains(weekly_forecast, "BEARISH") ? color.red : color.yellow
+    table.cell(dashboard, 1, 10, weekly_forecast, text_color=forecast_color, bgcolor=color.new(color.purple, 70), text_size=size.small)
+    
+    // OI Analysis (split into two rows for readability)
+    table.cell(dashboard, 0, 11, "OI Analysis:", text_color=color.yellow, text_size=size.tiny)
+    table.cell(dashboard, 1, 11, "", text_color=color.white, text_size=size.tiny)
+    table.cell(dashboard, 0, 12, oi_analysis, text_color=color.white, text_size=size.tiny, tooltip=oi_analysis)
+    table.cell(dashboard, 1, 12, "", text_color=color.white, text_size=size.tiny)
+    
+    // Signal
+    table.cell(dashboard, 0, 13, "Signal Strength", text_color=color.white, text_size=size.small)
+    table.cell(dashboard, 1, 13, str.tostring(math.round(signal_strength * 100)) + "%", 
+               text_color=signal_strength > 0 ? color.lime : signal_strength < 0 ? color.red : color.gray, 
+               text_size=size.small)
+    
+    // Update reminder
+    table.cell(dashboard, 0, 14, "Update COT Data Weekly", text_color=color.yellow, text_size=size.tiny)
+    table.cell(dashboard, 1, 14, "(Every Friday)", text_color=color.yellow, text_size=size.tiny)
+
+// ============================================
+// ALERTS
+// ============================================
+
+alertcondition(buy_signal, "COT Buy Signal", "{{ticker}} COT Buy Signal Triggered")
+alertcondition(sell_signal, "COT Sell Signal", "{{ticker}} COT Sell Signal Triggered")
